@@ -1,0 +1,71 @@
+from __future__ import annotations
+
+import tempfile
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+
+from failure_detector import detect_failure
+from file_parser import UnsupportedFileTypeError, build_corpus, parse_file
+from layer_mapper import map_failure_layer
+from report_generator import build_analysis_report
+
+app = FastAPI(title="Abaqus Buildability Failure Analyzer", version="0.1.0")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.get("/health")
+def health() -> dict[str, str]:
+    return {"status": "ok"}
+
+
+@app.post("/analyze")
+async def analyze(files: list[UploadFile] = File(...)) -> dict[str, Any]:
+    if not files:
+        raise HTTPException(status_code=400, detail="No files uploaded.")
+
+    parsed_files: list[dict[str, Any]] = []
+
+    with tempfile.TemporaryDirectory() as temp_dir:
+        temp_path = Path(temp_dir)
+
+        for uploaded in files:
+            destination = temp_path / uploaded.filename
+            destination.write_bytes(await uploaded.read())
+            try:
+                parsed_files.append(parse_file(destination))
+            except UnsupportedFileTypeError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            finally:
+                await uploaded.close()
+
+    corpus = build_corpus(parsed_files)
+    base_result = detect_failure(parsed_files, corpus)
+    failure_layer, failure_height = map_failure_layer(parsed_files, base_result["failure_step"])
+    report = build_analysis_report(base_result, failure_layer, failure_height)
+    report["processed_files"] = [parsed["file_name"] for parsed in parsed_files]
+
+    return report
+
+
+@app.post("/analyze/sample")
+def analyze_sample() -> dict[str, Any]:
+    sample_root = Path(__file__).resolve().parent.parent / "sample_data"
+    sample_files = [sample_root / "sample.sta", sample_root / "sample_results.csv"]
+    parsed_files = [parse_file(path) for path in sample_files]
+
+    corpus = build_corpus(parsed_files)
+    base_result = detect_failure(parsed_files, corpus)
+    failure_layer, failure_height = map_failure_layer(parsed_files, base_result["failure_step"])
+    report = build_analysis_report(base_result, failure_layer, failure_height)
+    report["processed_files"] = [path.name for path in sample_files]
+    return report
