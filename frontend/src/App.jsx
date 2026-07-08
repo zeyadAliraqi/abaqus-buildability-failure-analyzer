@@ -201,8 +201,11 @@ export default function App() {
             ))}
           </ul>
 
-          <h3>Final Abaqus error message</h3>
-          <p>{result.final_abaqus_error_message || "None detected in final .msg lines."}</p>
+          <h3>Final Abaqus termination message</h3>
+          <p>{result.final_abaqus_termination_message || "None detected in final .msg lines."}</p>
+
+          <h3>Root Abaqus error before termination</h3>
+          <p>{result.root_abaqus_error_before_termination || "No root error block detected above final termination."}</p>
 
           <h3>Probable engineering interpretation</h3>
           <p>{result.probable_engineering_interpretation}</p>
@@ -220,7 +223,8 @@ export default function App() {
               <article key={fileName} className="metric-card">
                 <h4>{fileName}</h4>
                 <p><strong>Status evidence:</strong> {evidence.status_evidence || "N/A"}</p>
-                <p><strong>Final error:</strong> {evidence.final_error_message || "N/A"}</p>
+                <p><strong>Final termination:</strong> {evidence.final_termination_message || "N/A"}</p>
+                <p><strong>Root error:</strong> {evidence.root_error_before_termination || "N/A"}</p>
                 <p><strong>Warnings:</strong></p>
                 <ul>
                   {(evidence.warnings || []).map((warning) => (
