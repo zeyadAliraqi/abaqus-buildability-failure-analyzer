@@ -1,6 +1,9 @@
 fastapi
-uvicorn[standard]
+uvicorn
 pandas
 numpy
 python-multipart
 pydantic
+openpyxl
+python-docx
+reportlab
