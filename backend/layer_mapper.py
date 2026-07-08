@@ -1,27 +1,40 @@
 from __future__ import annotations
 
-from typing import Any
-
-
-def map_failure_layer(parsed_files: list[dict[str, Any]], failure_step: int | None) -> tuple[int | None, float | None]:
+def map_failure_layer_and_height(
+    failure_step: int | None,
+    step_to_layer_relation: bool,
+    layer_height_mm: float | None,
+    total_height_mm: float | None,
+    number_of_layers: int | None,
+) -> tuple[int | None, float | None]:
     """
-    First MVP heuristic mapper:
-    - Prefer explicit `layer` and `height` columns from CSV.
-    - Fall back to failure_step as layer index.
-    - Use a default 0.3 m layer height for height estimation.
+    Failure geometry is only derived when user confirms step-to-layer relation.
+    No synthetic default heights are used.
     """
-
-    layer_candidates = [parsed.get("layer") for parsed in parsed_files if parsed.get("layer")]
-    height_candidates = [parsed.get("height") for parsed in parsed_files if parsed.get("height")]
-
-    if layer_candidates:
-        layer = int(max(layer_candidates))
-        if height_candidates:
-            return layer, float(max(height_candidates))
-        return layer, round(layer * 0.3, 3)
-
-    if failure_step is None:
+    if not step_to_layer_relation or failure_step is None:
         return None, None
 
-    layer = int(failure_step)
-    return layer, round(layer * 0.3, 3)
+    failure_layer = int(failure_step)
+    if number_of_layers is not None and number_of_layers > 0:
+        failure_layer = min(failure_layer, number_of_layers)
+
+    failure_height_mm: float | None = None
+    if layer_height_mm is not None and layer_height_mm > 0:
+        failure_height_mm = round(failure_layer * layer_height_mm, 3)
+    elif (
+        total_height_mm is not None
+        and total_height_mm > 0
+        and number_of_layers is not None
+        and number_of_layers > 0
+    ):
+        failure_height_mm = round((failure_layer / number_of_layers) * total_height_mm, 3)
+
+    if (
+        failure_height_mm is not None
+        and total_height_mm is not None
+        and total_height_mm > 0
+        and failure_height_mm > total_height_mm
+    ):
+        failure_height_mm = round(total_height_mm, 3)
+
+    return failure_layer, failure_height_mm

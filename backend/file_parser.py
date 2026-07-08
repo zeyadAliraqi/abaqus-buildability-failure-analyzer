@@ -8,6 +8,7 @@ from typing import Any
 import pandas as pd
 
 SUPPORTED_EXTENSIONS = {".sta", ".msg", ".dat", ".inp", ".csv", ".json"}
+TAIL_LINE_COUNT = 500
 
 
 class UnsupportedFileTypeError(ValueError):
@@ -26,16 +27,47 @@ def _extract_step_increment(text: str) -> dict[str, int | None]:
     }
 
 
+def _extract_last_step_increment_from_lines(lines: list[str]) -> dict[str, int | None]:
+    step: int | None = None
+    increment: int | None = None
+    for line in reversed(lines):
+        if step is None:
+            step_match = re.search(r"\bSTEP\s*(?:=|:)?\s*(\d+)\b", line, flags=re.IGNORECASE)
+            if step_match:
+                step = int(step_match.group(1))
+        if increment is None:
+            inc_match = re.search(
+                r"\bINCREMENT\s*(?:=|:)?\s*(\d+)\b",
+                line,
+                flags=re.IGNORECASE,
+            )
+            if inc_match:
+                increment = int(inc_match.group(1))
+        if step is not None and increment is not None:
+            break
+    return {"step": step, "increment": increment}
+
+
 def parse_text_file(file_path: Path) -> dict[str, Any]:
     text = file_path.read_text(encoding="utf-8", errors="ignore")
-    extracted = _extract_step_increment(text)
+    lines = text.splitlines()
+    tail_lines = lines[-TAIL_LINE_COUNT:]
+    # Tail-first parsing prevents early warnings from being interpreted as final status.
+    extracted = _extract_last_step_increment_from_lines(tail_lines)
+    if extracted["step"] is None and extracted["increment"] is None:
+        extracted = _extract_last_step_increment_from_lines(lines)
+    if extracted["step"] is None and extracted["increment"] is None:
+        extracted = _extract_step_increment(text)
+
     return {
         "file_name": file_path.name,
         "type": file_path.suffix.lower(),
         "text": text,
+        "lines": lines,
+        "tail_lines": tail_lines,
         "step": extracted["step"],
         "increment": extracted["increment"],
-        "line_count": len(text.splitlines()),
+        "line_count": len(lines),
     }
 
 
