@@ -22,10 +22,13 @@ The dashboard reports:
 - failure step
 - failure increment
 - failure layer
-- failure height
+- failure height (mm, only if step-to-layer relation is confirmed)
 - failure type
+- probable engineering interpretation
 - confidence score
-- evidence
+- warnings detected
+- final Abaqus error message
+- evidence grouped by file
 - recommendations
 
 ## Repository structure
@@ -90,7 +93,13 @@ VITE_API_BASE_URL=http://localhost:8000
 1. Start backend and frontend.
 2. Open the frontend dashboard.
 3. Upload Abaqus output files (`.sta/.msg/.dat/.inp/.csv/.json`) and click **Analyze uploaded files**.
-4. Or click **Run sample analysis** to test using `sample_data/sample.sta` and `sample_data/sample_results.csv`.
+4. Optional user inputs:
+   - layer height in mm
+   - total height in mm
+   - number of layers
+   - step-to-layer relation yes/no
+5. Failure height is calculated only when step-to-layer relation is confirmed.
+6. Or click **Run sample analysis** to test using `sample_data/sample.sta`, `sample_data/sample.msg`, and `sample_data/sample_results.csv`.
 
 ## Public deployment
 
