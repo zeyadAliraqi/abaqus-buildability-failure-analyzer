@@ -17,7 +17,7 @@ const SUMMARY_FIELDS = [
   ["Failure step", "failure_step"],
   ["Failure increment", "failure_increment"],
   ["Failure layer", "failure_layer"],
-  ["Failure height", "failure_height"],
+  ["Failure height (mm)", "failure_height_mm"],
   ["Failure type", "failure_type"],
   ["Confidence score", "confidence_score"],
 ];
@@ -27,6 +27,10 @@ export default function App() {
   const [files, setFiles] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [layerHeightMm, setLayerHeightMm] = useState("");
+  const [totalHeightMm, setTotalHeightMm] = useState("");
+  const [numberOfLayers, setNumberOfLayers] = useState("");
+  const [stepToLayerRelation, setStepToLayerRelation] = useState(false);
 
   const chartData = useMemo(() => {
     if (!result) return [];
@@ -51,7 +55,13 @@ export default function App() {
     setLoading(true);
     setError("");
     try {
-      const response = await fetch(`${API_BASE}/analyze/sample`, { method: "POST" });
+      const params = new URLSearchParams();
+      if (layerHeightMm) params.append("layer_height_mm", layerHeightMm);
+      if (totalHeightMm) params.append("total_height_mm", totalHeightMm);
+      if (numberOfLayers) params.append("number_of_layers", numberOfLayers);
+      params.append("step_to_layer_relation", String(stepToLayerRelation));
+
+      const response = await fetch(`${API_BASE}/analyze/sample?${params.toString()}`, { method: "POST" });
       if (!response.ok) {
         throw new Error(`Sample analysis failed (${response.status})`);
       }
@@ -76,6 +86,10 @@ export default function App() {
     try {
       const formData = new FormData();
       files.forEach((file) => formData.append("files", file));
+      if (layerHeightMm) formData.append("layer_height_mm", layerHeightMm);
+      if (totalHeightMm) formData.append("total_height_mm", totalHeightMm);
+      if (numberOfLayers) formData.append("number_of_layers", numberOfLayers);
+      formData.append("step_to_layer_relation", String(stepToLayerRelation));
 
       const response = await fetch(`${API_BASE}/analyze`, {
         method: "POST",
@@ -115,6 +129,47 @@ export default function App() {
             accept=".sta,.msg,.dat,.inp,.csv,.json"
             onChange={(event) => setFiles(Array.from(event.target.files || []))}
           />
+
+          <div className="input-grid">
+            <label>
+              Layer height (mm)
+              <input
+                type="number"
+                min="0"
+                step="any"
+                value={layerHeightMm}
+                onChange={(event) => setLayerHeightMm(event.target.value)}
+              />
+            </label>
+            <label>
+              Total height (mm)
+              <input
+                type="number"
+                min="0"
+                step="any"
+                value={totalHeightMm}
+                onChange={(event) => setTotalHeightMm(event.target.value)}
+              />
+            </label>
+            <label>
+              Number of layers
+              <input
+                type="number"
+                min="1"
+                step="1"
+                value={numberOfLayers}
+                onChange={(event) => setNumberOfLayers(event.target.value)}
+              />
+            </label>
+            <label className="checkbox">
+              <input
+                type="checkbox"
+                checked={stepToLayerRelation}
+                onChange={(event) => setStepToLayerRelation(event.target.checked)}
+              />
+              Step-to-layer relation confirmed
+            </label>
+          </div>
           <div className="actions">
             <button type="submit" disabled={loading}>
               Analyze uploaded files
@@ -139,12 +194,42 @@ export default function App() {
             ))}
           </div>
 
-          <h3>Evidence</h3>
+          <h3>Warnings detected</h3>
           <ul>
-            {(result.evidence || []).map((item) => (
+            {(result.warnings_detected || []).map((item) => (
               <li key={item}>{item}</li>
             ))}
           </ul>
+
+          <h3>Final Abaqus error message</h3>
+          <p>{result.final_abaqus_error_message || "None detected in final .msg lines."}</p>
+
+          <h3>Probable engineering interpretation</h3>
+          <p>{result.probable_engineering_interpretation}</p>
+
+          <h3>Uploaded files</h3>
+          <ul>
+            {(result.uploaded_files || []).map((name) => (
+              <li key={name}>{name}</li>
+            ))}
+          </ul>
+
+          <h3>Evidence grouped by file</h3>
+          <div className="evidence-grid">
+            {Object.entries(result.evidence_by_file || {}).map(([fileName, evidence]) => (
+              <article key={fileName} className="metric-card">
+                <h4>{fileName}</h4>
+                <p><strong>Status evidence:</strong> {evidence.status_evidence || "N/A"}</p>
+                <p><strong>Final error:</strong> {evidence.final_error_message || "N/A"}</p>
+                <p><strong>Warnings:</strong></p>
+                <ul>
+                  {(evidence.warnings || []).map((warning) => (
+                    <li key={`${fileName}-${warning}`}>{warning}</li>
+                  ))}
+                </ul>
+              </article>
+            ))}
+          </div>
 
           <h3>Recommendations</h3>
           <ul>

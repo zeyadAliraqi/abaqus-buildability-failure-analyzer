@@ -34,6 +34,31 @@ body {
   margin-top: 0.75rem;
 }
 
+.input-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0.75rem;
+  margin-top: 0.75rem;
+}
+
+.input-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  font-size: 0.9rem;
+}
+
+.input-grid input[type="number"] {
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  padding: 0.45rem;
+}
+
+.checkbox {
+  flex-direction: row !important;
+  align-items: center;
+}
+
 button {
   border: 1px solid #1d4ed8;
   background: #2563eb;
@@ -81,4 +106,10 @@ button[disabled] {
 .chart-wrap {
   width: 100%;
   height: 280px;
+}
+
+.evidence-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 0.75rem;
 }
