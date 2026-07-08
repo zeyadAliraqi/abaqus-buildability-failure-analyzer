@@ -4,16 +4,11 @@ import re
 from typing import Any
 
 WARNING_PATTERNS: dict[str, str] = {
-    "too many attempts": r"too\s+many\s+attempts",
     "cutbacks": r"cutbacks?",
     "minimum time increment": r"minimum\s+time\s+increment",
-    "failed to converge": r"failed\s+to\s+converge",
     "severe discontinuity iterations": r"severe\s+discontinuity\s+iterations?",
     "excessive distortion": r"excessive\s+distortion",
     "negative eigenvalues": r"negative\s+eigenvalues?",
-    "numerical singularity": r"numerical\s+singularity",
-    "zero pivot": r"zero\s+pivot",
-    "contact convergence problem": r"contact\s+convergence\s+problem",
 }
 
 STATUS_PATTERNS: dict[str, str] = {
@@ -23,6 +18,15 @@ STATUS_PATTERNS: dict[str, str] = {
     "warning": r"\bwarning\b",
 }
 
+FINAL_TERMINATION_PATTERNS = [
+    r"\*{3}\s*error",
+    r"the\s+analysis\s+has\s+been\s+terminated",
+    r"analysis\s+has\s+been\s+terminated",
+    r"abaqus/standard\s+analysis\s+exited\s+with\s+an\s+error",
+]
+
+GENERIC_TERMINATION_PATTERN = r"\*{3}\s*error.*terminated\s+due\s+to\s+previous\s+errors"
+
 INTERPRETATION_RECOMMENDATIONS = {
     "Stable build / no failure": [
         "No final Abaqus termination error was found.",
@@ -31,6 +35,15 @@ INTERPRETATION_RECOMMENDATIONS = {
     "Stable build with warnings": [
         "Warnings were detected, but final messages do not indicate fatal termination.",
         "Review solver controls and contact stabilization to reduce warning frequency.",
+    ],
+    "Abaqus termination due to previous errors": [
+        "Open the .msg file and inspect the root error above the final termination message.",
+        "Check the element/node mentioned in the root error if available.",
+        "Check mesh distortion.",
+        "Check boundary conditions and rigid body motion.",
+        "Check contact/convergence settings.",
+        "Check time increment controls.",
+        "Check material stiffness and layer activation sequence.",
     ],
     "Contact/convergence failure": [
         "Review contact settings, stabilization controls, and increment strategy.",
@@ -124,29 +137,76 @@ def determine_final_job_status(parsed_files: list[dict[str, Any]]) -> tuple[str,
     return ("warning", None, None)
 
 
-def extract_final_abaqus_error_message(parsed_files: list[dict[str, Any]]) -> tuple[str | None, str | None]:
+def _matches_any_pattern(text: str, patterns: list[str]) -> bool:
+    return any(re.search(pattern, text, flags=re.IGNORECASE) for pattern in patterns)
+
+
+def _is_generic_termination_message(text: str) -> bool:
+    return re.search(GENERIC_TERMINATION_PATTERN, text, flags=re.IGNORECASE) is not None
+
+
+def _find_root_error_before_termination(lines: list[str], termination_index: int) -> str | None:
+    for idx in range(termination_index - 1, -1, -1):
+        stripped = lines[idx].strip()
+        if not stripped:
+            continue
+        if re.search(r"^\*{3}\s*error\b", stripped, flags=re.IGNORECASE):
+            if _is_generic_termination_message(stripped):
+                continue
+            block = [stripped]
+            cursor = idx + 1
+            while cursor < termination_index:
+                next_line = lines[cursor].strip()
+                if not next_line:
+                    break
+                if re.search(r"^\*{3}\s*(error|warning|note)\b", next_line, flags=re.IGNORECASE):
+                    break
+                block.append(next_line)
+                cursor += 1
+            return " ".join(block)
+    return None
+
+
+def extract_final_error_details(
+    parsed_files: list[dict[str, Any]],
+) -> tuple[str | None, str | None, str | None]:
     msg_files = [parsed for parsed in parsed_files if parsed.get("type") == ".msg"]
     for parsed in msg_files:
-        for line in reversed(_iter_tail_lines(parsed)):
-            stripped = line.strip()
+        lines = parsed.get("lines")
+        if not isinstance(lines, list):
+            lines = _iter_tail_lines(parsed)
+        normalized_lines = [str(line) for line in lines]
+        for index in range(len(normalized_lines) - 1, -1, -1):
+            stripped = normalized_lines[index].strip()
             if not stripped:
                 continue
-            lowered = stripped.lower()
-            if re.search(
-                r"(terminated.*error|error\s+in\s+connection\s+to\s+analysis|^\*{0,3}\s*error\b|analysis\s+aborted)",
-                lowered,
-                flags=re.IGNORECASE,
-            ):
-                return stripped, parsed["file_name"]
-    return None, None
+            if _matches_any_pattern(stripped, FINAL_TERMINATION_PATTERNS):
+                final_termination_message = stripped
+                termination_index = index
+                if re.search(
+                    r"abaqus/standard\s+analysis\s+exited\s+with\s+an\s+error",
+                    stripped,
+                    flags=re.IGNORECASE,
+                ) and index > 0:
+                    previous = normalized_lines[index - 1].strip()
+                    if previous and _matches_any_pattern(previous, FINAL_TERMINATION_PATTERNS):
+                        final_termination_message = previous
+                        termination_index = index - 1
+
+                root_error = _find_root_error_before_termination(normalized_lines, termination_index)
+                return final_termination_message, root_error, parsed["file_name"]
+    return None, None, None
 
 
 def classify_probable_interpretation(
     final_job_status: str,
-    final_error_message: str | None,
+    final_termination_message: str | None,
     warnings_detected: list[str],
     parsed_files: list[dict[str, Any]],
 ) -> str:
+    if final_termination_message:
+        return "Abaqus termination due to previous errors"
+
     if final_job_status == "completed":
         return "Stable build with warnings" if warnings_detected else "Stable build / no failure"
 
@@ -155,7 +215,7 @@ def classify_probable_interpretation(
 
     text = " ".join(
         [
-            final_error_message or "",
+            final_termination_message or "",
             " ".join(warnings_detected),
             " ".join(" ".join(_text_chunks(parsed)) for parsed in parsed_files),
         ]
@@ -203,7 +263,8 @@ def build_evidence_by_file(
     warnings_by_file: dict[str, list[str]],
     status_message: str | None,
     status_file: str | None,
-    final_error_message: str | None,
+    final_termination_message: str | None,
+    root_error_before_termination: str | None,
     final_error_file: str | None,
 ) -> dict[str, dict[str, Any]]:
     evidence_by_file: dict[str, dict[str, Any]] = {}
@@ -212,7 +273,12 @@ def build_evidence_by_file(
         evidence_by_file[file_name] = {
             "warnings": warnings_by_file.get(file_name, []),
             "status_evidence": status_message if file_name == status_file else None,
-            "final_error_message": final_error_message if file_name == final_error_file else None,
+            "final_termination_message": (
+                final_termination_message if file_name == final_error_file else None
+            ),
+            "root_error_before_termination": (
+                root_error_before_termination if file_name == final_error_file else None
+            ),
         }
     return evidence_by_file
 
@@ -221,15 +287,29 @@ def detect_failure(parsed_files: list[dict[str, Any]]) -> dict[str, Any]:
     warnings_by_file = detect_warnings_by_file(parsed_files)
     warnings_detected = sorted({w for warnings in warnings_by_file.values() for w in warnings})
     final_job_status, status_message, status_file = determine_final_job_status(parsed_files)
-    final_error_message, final_error_file = extract_final_abaqus_error_message(parsed_files)
+    final_termination_message, root_error_before_termination, final_error_file = extract_final_error_details(
+        parsed_files
+    )
+    if final_termination_message:
+        final_job_status = "analysis terminated with error"
+        status_message = final_termination_message
+        status_file = final_error_file
     probable_interpretation = classify_probable_interpretation(
         final_job_status=final_job_status,
-        final_error_message=final_error_message,
+        final_termination_message=final_termination_message,
         warnings_detected=warnings_detected,
         parsed_files=parsed_files,
     )
     failure_step, failure_increment = extract_last_sta_step_increment(parsed_files)
-    failure_detected = final_job_status in {"analysis aborted", "terminated with error"}
+    failure_detected = bool(final_termination_message) or final_job_status in {
+        "analysis aborted",
+        "terminated with error",
+        "analysis terminated with error",
+    }
+    if final_termination_message and failure_step is None:
+        failure_step = "Could not determine from .sta"
+    if final_termination_message and failure_increment is None:
+        failure_increment = "Could not determine from .sta"
     recommendations = INTERPRETATION_RECOMMENDATIONS.get(
         probable_interpretation,
         INTERPRETATION_RECOMMENDATIONS["Terminated with error (unclassified)"],
@@ -239,7 +319,8 @@ def detect_failure(parsed_files: list[dict[str, Any]]) -> dict[str, Any]:
         warnings_by_file=warnings_by_file,
         status_message=status_message,
         status_file=status_file,
-        final_error_message=final_error_message,
+        final_termination_message=final_termination_message,
+        root_error_before_termination=root_error_before_termination,
         final_error_file=final_error_file,
     )
 
@@ -253,10 +334,12 @@ def detect_failure(parsed_files: list[dict[str, Any]]) -> dict[str, Any]:
         "confidence_score": estimate_confidence(
             final_job_status=final_job_status,
             interpretation=probable_interpretation,
-            has_final_error=final_error_message is not None,
+            has_final_error=final_termination_message is not None,
         ),
         "warnings_detected": warnings_detected,
-        "final_abaqus_error_message": final_error_message,
+        "final_abaqus_error_message": final_termination_message,
+        "final_abaqus_termination_message": final_termination_message,
+        "root_abaqus_error_before_termination": root_error_before_termination,
         "evidence_by_file": evidence_by_file,
         "recommendations": recommendations,
         "status_evidence_file": status_file,

@@ -25,6 +25,8 @@ def build_analysis_report(
         "confidence_score": base_result["confidence_score"],
         "warnings_detected": base_result["warnings_detected"],
         "final_abaqus_error_message": base_result["final_abaqus_error_message"],
+        "final_abaqus_termination_message": base_result["final_abaqus_termination_message"],
+        "root_abaqus_error_before_termination": base_result["root_abaqus_error_before_termination"],
         "evidence_by_file": base_result["evidence_by_file"],
         "recommendations": base_result["recommendations"],
         "uploaded_files": uploaded_files,
